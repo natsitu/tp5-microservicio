@@ -1,0 +1,57 @@
+name: Prueba Docker del Catálogo
+
+on:
+  push:
+    branches:
+      - prueba/docker-actions
+
+permissions:
+  contents: read
+
+jobs:
+  catalogo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Construir la imagen
+        run: docker build --tag mi-catalogo .
+
+      - name: Preparar MongoDB con un libro de prueba
+        run: |
+          docker network create prueba-catalogo
+          docker run --detach --name mongo-catalogo --network prueba-catalogo mongo:8.0
+          for intento in {1..30}; do
+            if docker exec mongo-catalogo mongosh --quiet --eval 'db.adminCommand({ ping: 1 })' >/dev/null 2>&1; then
+              docker exec mongo-catalogo mongosh --quiet biblioteca_unsta --eval 'db.libros.insertOne({ _id: ObjectId("000000000000000000000001"), titulo: "Libro de prueba", stock: 2 })'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'MongoDB no estuvo listo dentro del tiempo esperado.'
+          exit 1
+
+      - name: Iniciar el Catálogo y verificar respuestas HTTP
+        run: |
+          docker run --detach --name catalogo --network prueba-catalogo --publish 127.0.0.1:3000:3000 --env MONGODB_URI=mongodb://mongo-catalogo:27017 mi-catalogo
+          respuesta="$RUNNER_TEMP/libro.json"
+          codigo=$(curl --silent --show-error --retry 20 --retry-connrefused --retry-delay 2 --max-time 3 --output "$respuesta" --write-out '%{http_code}' http://127.0.0.1:3000/api/libros/000000000000000000000001)
+          test "$codigo" = 200
+          jq --exit-status '.id == "000000000000000000000001" and .titulo == "Libro de prueba" and .stock == 2' "$respuesta"
+          echo "Libro existente: HTTP $codigo"
+          codigo=$(curl --silent --show-error --max-time 3 --output "$respuesta" --write-out '%{http_code}' http://127.0.0.1:3000/api/libros/000000000000000000000002)
+          test "$codigo" = 404
+          jq --exit-status '.error == "El libro no existe o no tiene stock"' "$respuesta"
+          echo "Libro inexistente: HTTP $codigo"
+
+      - name: Mostrar registros si la prueba falla
+        if: failure()
+        run: |
+          docker ps --all
+          docker logs catalogo || true
+          docker logs mongo-catalogo || true
