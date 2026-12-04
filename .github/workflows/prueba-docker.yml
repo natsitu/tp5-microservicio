@@ -40,7 +40,7 @@ jobs:
         run: |
           docker run --detach --name catalogo --network prueba-catalogo --publish 127.0.0.1:3000:3000 --env MONGODB_URI=mongodb://mongo-catalogo:27017 mi-catalogo
           respuesta="$RUNNER_TEMP/libro.json"
-          codigo=$(curl --silent --show-error --retry 20 --retry-connrefused --retry-delay 2 --max-time 3 --output "$respuesta" --write-out '%{http_code}' http://127.0.0.1:3000/api/libros/000000000000000000000001)
+          codigo=$(curl --silent --show-error --retry 20 --retry-all-errors --retry-delay 2 --retry-max-time 45 --max-time 3 --output "$respuesta" --write-out '%{http_code}' http://127.0.0.1:3000/api/libros/000000000000000000000001)
           test "$codigo" = 200
           jq --exit-status '.id == "000000000000000000000001" and .titulo == "Libro de prueba" and .stock == 2' "$respuesta"
           echo "Libro existente: HTTP $codigo"
